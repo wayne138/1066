@@ -295,6 +295,7 @@ export function MemberSessionProvider({ children }: { children: ReactNode }) {
       const serverSessionKey = `${normalizedEmail}:${normalizedWalletAddress}:${member.updatedAt}`;
 
       if (
+        !account ||
         !normalizedEmail ||
         !normalizedWalletAddress ||
         serverSessionKeyRef.current === serverSessionKey
@@ -306,6 +307,7 @@ export function MemberSessionProvider({ children }: { children: ReactNode }) {
 
       try {
         const result = await validateServerMemberSession({
+          account,
           email: normalizedEmail,
           walletAddress: normalizedWalletAddress,
         });
@@ -317,7 +319,7 @@ export function MemberSessionProvider({ children }: { children: ReactNode }) {
         serverSessionKeyRef.current = null;
       }
     },
-    [],
+    [account],
   );
 
   const updateMemberSession = useCallback(
@@ -457,6 +459,7 @@ export function MemberSessionProvider({ children }: { children: ReactNode }) {
     if (
       isResolving ||
       status !== "connected" ||
+      !account ||
       !accountAddress ||
       !hasThirdwebClientId
     ) {
@@ -466,6 +469,7 @@ export function MemberSessionProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    const activeAccount = account;
     const validationKey = `${accountAddress}:${status}`;
 
     if (validationKeyRef.current === validationKey) {
@@ -567,6 +571,7 @@ export function MemberSessionProvider({ children }: { children: ReactNode }) {
         }
 
         const validatedSession = await validateServerMemberSession({
+          account: activeAccount,
           email: normalizedEmail,
           walletAddress: accountAddress,
         });
@@ -656,6 +661,7 @@ export function MemberSessionProvider({ children }: { children: ReactNode }) {
     };
   }, [
     accountAddress,
+    account,
     broadcastMemberSession,
     isResolving,
     persistServerMemberSession,

@@ -1,10 +1,17 @@
 import { serializeMember } from "@/lib/member";
 import {
+  buildMemberServerSessionChallengeMessage,
+  clearMemberServerSessionChallengeCookie,
   clearMemberServerSessionCookie,
   readMemberServerSession,
+  readMemberServerSessionChallenge,
   setMemberServerSessionCookie,
 } from "@/lib/member-server-session";
 import { validateMemberWalletOwner } from "@/lib/member-owner";
+import { verifySignature } from "thirdweb/auth";
+import { bsc } from "thirdweb/chains";
+
+import { thirdwebClient } from "@/lib/thirdweb";
 
 function jsonError(message: string, status: number) {
   return Response.json({ error: message }, { status });
@@ -41,7 +48,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  let body: { email?: string; walletAddress?: string } | null = null;
+  let body: { email?: string; signature?: string; walletAddress?: string } | null = null;
 
   try {
     body = (await request.json()) as { email?: string; walletAddress?: string };
@@ -55,6 +62,35 @@ export async function POST(request: Request) {
 
   if (!body.walletAddress) {
     return jsonError("walletAddress is required.", 400);
+  }
+
+  if (!body.signature || body.signature.length > 4096) {
+    return jsonError("A valid wallet signature is required.", 401);
+  }
+
+  const challenge = await readMemberServerSessionChallenge();
+
+  if (
+    !challenge ||
+    challenge.email !== body.email.trim().toLowerCase() ||
+    challenge.walletAddress !== body.walletAddress.trim().toLowerCase()
+  ) {
+    await clearMemberServerSessionChallengeCookie();
+    return jsonError("A matching session challenge is required.", 401);
+  }
+
+  const signatureIsValid = await verifySignature({
+    address: challenge.walletAddress,
+    chain: bsc,
+    client: thirdwebClient,
+    message: buildMemberServerSessionChallengeMessage(challenge),
+    signature: body.signature,
+  }).catch(() => false);
+
+  await clearMemberServerSessionChallengeCookie();
+
+  if (!signatureIsValid) {
+    return jsonError("Wallet signature verification failed.", 401);
   }
 
   const authorization = await validateMemberWalletOwner({

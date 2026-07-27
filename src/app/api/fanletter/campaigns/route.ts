@@ -6,6 +6,7 @@ import {
   createFanletterCampaign,
   listFanletterCampaigns,
 } from "@/lib/fanletter-campaign-service";
+import { requireFanletterCampaignOperator } from "@/lib/fanletter-campaign-authorization";
 
 export const runtime = "nodejs";
 
@@ -41,6 +42,12 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const authorizationError = await requireFanletterCampaignOperator();
+
+  if (authorizationError) {
+    return authorizationError;
+  }
+
   let body: FanletterCampaignCreateRequest | null = null;
 
   try {

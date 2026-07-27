@@ -1,5 +1,7 @@
 "use client";
 
+import type { Account } from "thirdweb/wallets";
+
 import type {
   MemberRecord,
   SyncMemberRequest,
@@ -191,9 +193,11 @@ export async function readServerMemberSession() {
 }
 
 export async function validateServerMemberSession({
+  account,
   email,
   walletAddress,
 }: {
+  account: Account;
   email?: string | null;
   walletAddress?: string | null;
 }) {
@@ -209,22 +213,47 @@ export async function validateServerMemberSession({
     } satisfies ServerMemberSessionResult;
   }
 
+  if (normalizeWalletAddress(account.address) !== normalizedWalletAddress) {
+    return {
+      error: "The connected wallet does not match this session request.",
+      ok: false,
+      status: 400,
+    } satisfies ServerMemberSessionResult;
+  }
+
   const existingRequest = serverSessionValidationRequests.get(requestKey);
 
   if (existingRequest) {
     return existingRequest;
   }
 
-  const request = fetchWithTimeout("/api/session/member", {
-    body: JSON.stringify({
-      email: normalizedEmail,
-      walletAddress: normalizedWalletAddress,
-    }),
-    headers: {
-      "Content-Type": "application/json",
-    },
-    method: "POST",
-  })
+  const request = fetchWithTimeout(
+    `/api/session/member/challenge?email=${encodeURIComponent(normalizedEmail)}&walletAddress=${encodeURIComponent(normalizedWalletAddress)}`,
+    { cache: "no-store" },
+  )
+    .then(async (response) => {
+      const challenge = (await response.json().catch(() => null)) as
+        | { error?: string; message?: string }
+        | null;
+
+      if (!response.ok || !challenge?.message) {
+        throw new Error(challenge?.error || "Unable to create a member session challenge.");
+      }
+
+      const signature = await account.signMessage({ message: challenge.message });
+
+      return fetchWithTimeout("/api/session/member", {
+        body: JSON.stringify({
+          email: normalizedEmail,
+          signature,
+          walletAddress: normalizedWalletAddress,
+        }),
+        headers: {
+          "Content-Type": "application/json",
+        },
+        method: "POST",
+      });
+    })
     .then(parseServerMemberSessionResponse)
     .catch(
       (error): ServerMemberSessionResult => ({

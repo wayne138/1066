@@ -1,5 +1,6 @@
 import type { FanletterCampaignResponse } from "@/lib/fanletter-campaign";
 import { submitFanletterCampaignForReview } from "@/lib/fanletter-campaign-service";
+import { requireFanletterCampaignOperator } from "@/lib/fanletter-campaign-authorization";
 
 export const runtime = "nodejs";
 
@@ -11,6 +12,12 @@ export async function POST(
   _request: Request,
   context: { params: Promise<{ campaignId: string }> },
 ) {
+  const authorizationError = await requireFanletterCampaignOperator();
+
+  if (authorizationError) {
+    return authorizationError;
+  }
+
   const { campaignId } = await context.params;
 
   try {

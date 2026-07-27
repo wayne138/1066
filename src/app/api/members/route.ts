@@ -10,7 +10,6 @@ import type { SyncMemberRequest } from "@/lib/member";
 import { normalizeEmail, serializeMember } from "@/lib/member";
 import {
   readMemberServerSession,
-  setMemberServerSessionCookie,
 } from "@/lib/member-server-session";
 import { withMemberServiceSuspensionStatus } from "@/lib/member-suspension";
 
@@ -18,14 +17,12 @@ function jsonError(message: string, status: number) {
   return Response.json({ error: message }, { status });
 }
 
-export async function GET(request: Request) {
-  const url = new URL(request.url);
-  const rawEmail = url.searchParams.get("email");
-  const session = rawEmail ? null : await readMemberServerSession();
-  const effectiveEmail = rawEmail ?? session?.email ?? null;
+export async function GET() {
+  const session = await readMemberServerSession();
+  const effectiveEmail = session?.email ?? null;
 
   if (!effectiveEmail) {
-    return jsonError("email query parameter or member session is required.", 401);
+    return jsonError("Member session is required.", 401);
   }
 
   try {
@@ -70,13 +67,6 @@ export async function POST(request: Request) {
 
   try {
     const response = await syncMemberRegistration(payload);
-
-    if (response.member) {
-      await setMemberServerSessionCookie({
-        email: response.member.email,
-        walletAddress: response.member.lastWalletAddress,
-      });
-    }
 
     return Response.json(response);
   } catch (error) {

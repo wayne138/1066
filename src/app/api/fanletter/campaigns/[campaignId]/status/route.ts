@@ -3,6 +3,7 @@ import type {
   FanletterCampaignStatusUpdateRequest,
 } from "@/lib/fanletter-campaign";
 import { updateFanletterCampaignStatus } from "@/lib/fanletter-campaign-service";
+import { requireFanletterCampaignOperator } from "@/lib/fanletter-campaign-authorization";
 
 export const runtime = "nodejs";
 
@@ -14,6 +15,12 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ campaignId: string }> },
 ) {
+  const authorizationError = await requireFanletterCampaignOperator();
+
+  if (authorizationError) {
+    return authorizationError;
+  }
+
   const { campaignId } = await context.params;
   let body: FanletterCampaignStatusUpdateRequest | null = null;
 

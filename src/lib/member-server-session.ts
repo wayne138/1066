@@ -1,6 +1,6 @@
 import "server-only";
 
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 import { cookies } from "next/headers";
 
@@ -9,11 +9,22 @@ import { normalizeAddress } from "@/lib/thirdweb-webhooks";
 
 export const MEMBER_SERVER_SESSION_COOKIE = "member_session";
 export const MEMBER_SERVER_SESSION_MAX_AGE_SECONDS = 30 * 60;
+export const MEMBER_SERVER_SESSION_CHALLENGE_COOKIE = "member_session_challenge";
+export const MEMBER_SERVER_SESSION_CHALLENGE_MAX_AGE_SECONDS = 5 * 60;
 
 type MemberServerSessionPayload = {
   email: string;
   exp: number;
   iat: number;
+  v: 1;
+  walletAddress: string;
+};
+
+type MemberServerSessionChallengePayload = {
+  email: string;
+  exp: number;
+  iat: number;
+  nonce: string;
   v: 1;
   walletAddress: string;
 };
@@ -83,6 +94,29 @@ function createSessionValue({
   return `${encodedPayload}.${signature}`;
 }
 
+function createChallengeValue({
+  email,
+  now = Date.now(),
+  walletAddress,
+}: {
+  email: string;
+  now?: number;
+  walletAddress: string;
+}) {
+  const issuedAt = Math.floor(now / 1000);
+  const payload: MemberServerSessionChallengePayload = {
+    email: normalizeEmail(email),
+    exp: issuedAt + MEMBER_SERVER_SESSION_CHALLENGE_MAX_AGE_SECONDS,
+    iat: issuedAt,
+    nonce: randomBytes(24).toString("base64url"),
+    v: 1,
+    walletAddress: normalizeAddress(walletAddress),
+  };
+  const encodedPayload = toBase64Url(JSON.stringify(payload));
+
+  return `${encodedPayload}.${signPayload(encodedPayload)}`;
+}
+
 function parseSessionValue(value?: string | null, now = Date.now()) {
   if (!value) {
     return null;
@@ -136,12 +170,141 @@ function parseSessionValue(value?: string | null, now = Date.now()) {
   }
 }
 
+function parseChallengeValue(value?: string | null, now = Date.now()) {
+  if (!value) {
+    return null;
+  }
+
+  const [encodedPayload, signature] = value.split(".");
+
+  if (!encodedPayload || !signature) {
+    return null;
+  }
+
+  let expectedSignature: string;
+
+  try {
+    expectedSignature = signPayload(encodedPayload);
+  } catch {
+    return null;
+  }
+
+  if (!safeSignatureEqual(signature, expectedSignature)) {
+    return null;
+  }
+
+  try {
+    const payload = JSON.parse(
+      Buffer.from(encodedPayload, "base64url").toString("utf8"),
+    ) as Partial<MemberServerSessionChallengePayload>;
+    const email = normalizeEmail(payload.email ?? "");
+    const walletAddress = normalizeAddress(payload.walletAddress ?? "");
+
+    if (
+      payload.v !== 1 ||
+      !email ||
+      !walletAddress ||
+      !payload.nonce ||
+      typeof payload.iat !== "number" ||
+      typeof payload.exp !== "number" ||
+      payload.exp <= Math.floor(now / 1000)
+    ) {
+      return null;
+    }
+
+    return {
+      email,
+      exp: payload.exp,
+      iat: payload.iat,
+      nonce: payload.nonce,
+      v: 1,
+      walletAddress,
+    } satisfies MemberServerSessionChallengePayload;
+  } catch {
+    return null;
+  }
+}
+
 export async function readMemberServerSession() {
   const cookieStore = await cookies();
 
   return parseSessionValue(
     cookieStore.get(MEMBER_SERVER_SESSION_COOKIE)?.value,
   );
+}
+
+export async function createMemberServerSessionChallenge({
+  email,
+  walletAddress,
+}: {
+  email: string;
+  walletAddress: string;
+}) {
+  const normalizedEmail = normalizeEmail(email);
+  const normalizedWalletAddress = normalizeAddress(walletAddress);
+
+  if (!normalizedEmail || !normalizedWalletAddress) {
+    throw new Error("A valid email and wallet address are required.");
+  }
+
+  const cookieStore = await cookies();
+  const value = createChallengeValue({
+    email: normalizedEmail,
+    walletAddress: normalizedWalletAddress,
+  });
+  const challenge = parseChallengeValue(value);
+
+  if (!challenge) {
+    throw new Error("Unable to create a member session challenge.");
+  }
+
+  cookieStore.set({
+    httpOnly: true,
+    maxAge: MEMBER_SERVER_SESSION_CHALLENGE_MAX_AGE_SECONDS,
+    name: MEMBER_SERVER_SESSION_CHALLENGE_COOKIE,
+    path: "/",
+    sameSite: "strict",
+    secure: process.env.NODE_ENV === "production",
+    value,
+  });
+
+  return challenge;
+}
+
+export async function readMemberServerSessionChallenge() {
+  const cookieStore = await cookies();
+
+  return parseChallengeValue(
+    cookieStore.get(MEMBER_SERVER_SESSION_CHALLENGE_COOKIE)?.value,
+  );
+}
+
+export async function clearMemberServerSessionChallengeCookie() {
+  const cookieStore = await cookies();
+
+  cookieStore.set({
+    httpOnly: true,
+    maxAge: 0,
+    name: MEMBER_SERVER_SESSION_CHALLENGE_COOKIE,
+    path: "/",
+    sameSite: "strict",
+    secure: process.env.NODE_ENV === "production",
+    value: "",
+  });
+}
+
+export function buildMemberServerSessionChallengeMessage(
+  challenge: MemberServerSessionChallengePayload,
+) {
+  return [
+    "Sign in to 1066friend+.",
+    "",
+    `Email: ${challenge.email}`,
+    `Wallet: ${challenge.walletAddress}`,
+    `Nonce: ${challenge.nonce}`,
+    `Issued At: ${new Date(challenge.iat * 1000).toISOString()}`,
+    `Expires At: ${new Date(challenge.exp * 1000).toISOString()}`,
+  ].join("\n");
 }
 
 export function readMemberServerSessionFromCookieHeader(
